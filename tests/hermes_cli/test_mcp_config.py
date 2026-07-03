@@ -413,6 +413,34 @@ class TestMcpAdd:
         out = capsys.readouterr().out
         assert "Unknown MCP preset" in out
 
+    def test_n8n_preset_uses_env_backed_http_auth(self, tmp_path, capsys, monkeypatch):
+        """The n8n preset should expand env vars for probing, but keep templates on disk."""
+        monkeypatch.setenv("N8N_INSTANCE_URL", "https://n8n.example.com")
+        monkeypatch.setenv("N8N_INSTANCE_LEVEL_MCP_TOKEN", "n8n-token-123")
+
+        def mock_probe(name, config, **kw):
+            assert name == "n8n"
+            assert config["url"] == "https://n8n.example.com/mcp-server/http"
+            assert config["headers"]["Authorization"] == "Bearer n8n-token-123"
+            return [("search_workflows", "Search workflows")]
+
+        monkeypatch.setattr(
+            "hermes_cli.mcp_config._probe_single_server", mock_probe
+        )
+        monkeypatch.setattr("builtins.input", lambda _: "")
+
+        from hermes_cli.mcp_config import cmd_mcp_add
+        from hermes_cli.config import read_raw_config
+
+        cmd_mcp_add(_make_args(name="n8n", preset="n8n"))
+        out = capsys.readouterr().out
+        assert "Saved" in out
+
+        config = read_raw_config()
+        srv = config["mcp_servers"]["n8n"]
+        assert srv["url"] == "https://n8n.example.com/mcp-server/http"
+        assert srv["headers"]["Authorization"] == "Bearer ${N8N_INSTANCE_LEVEL_MCP_TOKEN}"
+
 
 # ---------------------------------------------------------------------------
 # Tests: cmd_mcp_test
@@ -661,6 +689,8 @@ class TestMcpRemoveEvictsManager:
 
         from tools.mcp_oauth_manager import get_manager, reset_manager_for_tests
         reset_manager_for_tests()
+
+        monkeypatch.setattr("tools.mcp_oauth._configure_callback_port", lambda cfg: cfg.setdefault("_resolved_port", 12345))
 
         mgr = get_manager()
         mgr.get_or_build_provider(

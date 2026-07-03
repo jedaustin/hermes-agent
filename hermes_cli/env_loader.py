@@ -226,17 +226,27 @@ def load_hermes_dotenv(
 
     home_path = Path(hermes_home or os.getenv("HERMES_HOME", Path.home() / ".hermes"))
     user_env = home_path / ".env"
+    legacy_user_env = Path.home() / ".env"
     project_env_path = Path(project_env) if project_env else None
 
     # Fix corrupted .env files before python-dotenv parses them (#8908).
     if user_env.exists():
         _sanitize_env_file_if_needed(user_env)
+    if legacy_user_env.exists() and legacy_user_env != user_env:
+        _sanitize_env_file_if_needed(legacy_user_env)
     if project_env_path and project_env_path.exists():
         _sanitize_env_file_if_needed(project_env_path)
 
     if user_env.exists():
         _load_dotenv_with_fallback(user_env, override=True)
         loaded.append(user_env)
+
+    if legacy_user_env.exists() and legacy_user_env != user_env:
+        # Keep the canonical Hermes env file authoritative, but allow a
+        # legacy top-level ~/.env to fill in missing credentials for older
+        # setups that never migrated to ~/.hermes/.env.
+        _load_dotenv_with_fallback(legacy_user_env, override=not loaded)
+        loaded.append(legacy_user_env)
 
     if project_env_path and project_env_path.exists():
         _load_dotenv_with_fallback(project_env_path, override=not loaded)

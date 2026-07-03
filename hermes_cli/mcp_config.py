@@ -22,6 +22,7 @@ from hermes_cli.config import (
     get_env_value,
     save_env_value,
     get_hermes_home,  # noqa: F401 — used by test mocks
+    _expand_env_vars,
 )
 from hermes_cli.colors import Colors, color
 from hermes_constants import display_hermes_home
@@ -38,6 +39,11 @@ _MCP_PRESETS: Dict[str, Dict[str, Any]] = {
         "command": "codex",
         "args": ["mcp-server"],
     },
+    # n8n instance-level MCP server (HTTP transport).
+    # The transport details are resolved in cmd_mcp_add so we can prompt
+    # for the instance URL when the env var is missing, while still
+    # keeping the access token out of config.yaml.
+    "n8n": {"kind": "n8n"},
 }
 
 
@@ -172,6 +178,9 @@ def _apply_mcp_preset(
     preset = _MCP_PRESETS.get(preset_name)
     if not preset:
         raise ValueError(f"Unknown MCP preset: {preset_name}")
+
+    if preset.get("kind") == "n8n":
+        return url, command, cmd_args, True
 
     if url or command:
         return url, command, cmd_args, False
@@ -330,12 +339,50 @@ def cmd_mcp_add(args):
         _error("--env is only supported for stdio MCP servers (--command or stdio presets)")
         return
 
+    if preset_name == "n8n" and not url and not command:
+        n8n_base_url = (
+            get_env_value("N8N_INSTANCE_URL")
+            or get_env_value("N8N_BASE_URL")
+            or ""
+        ).strip()
+        if not n8n_base_url:
+            print()
+            _info("n8n preset needs the instance URL from n8n's MCP access page.")
+            n8n_base_url = _prompt("n8n instance URL (e.g. https://n8n.example.com)")
+        if not n8n_base_url:
+            _error("n8n preset requires an instance URL.")
+            return
+
+        url = f"{n8n_base_url.rstrip('/')}/mcp-server/http"
+        server_config["url"] = url
+
+        token_key = "N8N_INSTANCE_LEVEL_MCP_TOKEN"
+        if get_env_value(token_key):
+            pass
+        elif get_env_value("N8N_MCP_TOKEN"):
+            token_key = "N8N_MCP_TOKEN"
+        if get_env_value(token_key):
+            server_config["headers"] = {
+                "Authorization": f"Bearer ${{{token_key}}}"
+            }
+        else:
+            n8n_token = _prompt("n8n MCP access token", password=True)
+            if not n8n_token:
+                _error("n8n preset requires an access token.")
+                return
+            save_env_value(token_key, n8n_token)
+            _success(f"Saved to {display_hermes_home()}/.env as {token_key}")
+            server_config["headers"] = {
+                "Authorization": f"Bearer ${{{token_key}}}"
+            }
+
     # Validate transport
     if not url and not command:
         _error("Must specify --url <endpoint>, --command <cmd>, or --preset <name>")
         _info("Examples:")
         _info('  hermes mcp add ink --url "https://mcp.ml.ink/mcp"')
         _info('  hermes mcp add github --command npx --args @modelcontextprotocol/server-github')
+        _info('  hermes mcp add n8n --preset n8n')
         _info('  hermes mcp add myserver --preset mypreset')
         return
 
@@ -390,7 +437,7 @@ def cmd_mcp_add(args):
                 _info("Cancelled.")
                 return
 
-    elif url:
+    elif url and not server_config.get("headers"):
         # Prompt for API key / Bearer token for HTTP servers
         print()
         _info(f"Connecting to {url}")
@@ -421,7 +468,8 @@ def cmd_mcp_add(args):
     print(color(f"  Connecting to '{name}'...", Colors.CYAN))
 
     try:
-        tools = _probe_single_server(name, server_config)
+        probe_config = _expand_env_vars(server_config)
+        tools = _probe_single_server(name, probe_config)
     except Exception as exc:
         _error(f"Failed to connect: {exc}")
         if _confirm("Save config anyway (you can test later)?", default=False):

@@ -209,6 +209,7 @@ Use HTTP servers when:
 - your organization exposes internal MCP endpoints
 - you do not want Hermes spawning a local subprocess for that integration
 
+<<<<<<< HEAD
 ### OAuth-authenticated HTTP servers
 
 Most hosted MCP servers (Linear, Sentry, Atlassian, Asana, Figma, Stripe, …) require OAuth 2.1 instead of a static bearer token. Set `auth: oauth` and Hermes handles discovery, dynamic client registration, PKCE, token exchange, refresh, and step-up auth via the MCP Python SDK.
@@ -279,6 +280,16 @@ mcp_servers:
 ```
 
 You can also keep the cert and key fully separate via `client_cert` (combined PEM) plus an explicit `client_key`. Paths support `~` expansion; a missing file raises a clear, server-scoped error rather than an opaque TLS handshake failure.
+
+### n8n preset
+
+For n8n's instance-level MCP server, Hermes also ships a preset:
+
+```bash
+hermes mcp add n8n --preset n8n
+```
+
+The preset uses `N8N_INSTANCE_URL` and `N8N_INSTANCE_LEVEL_MCP_TOKEN` from your environment when present, or prompts for the missing values.
 
 ## Basic configuration reference
 
